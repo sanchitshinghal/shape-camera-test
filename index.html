@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<title>Shape camera test</title>
+<style>
+:root{--v:#7c3aed;--glow:#ffe14d}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#16121c;color:#f3eefc;font:17px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;height:100svh}
+section[hidden]{display:none}
+#home,#done{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;height:100svh;padding:24px;text-align:center}
+h1{margin:0;font-size:36px;line-height:1.05}
+p{margin:0;max-width:32ch}
+#picks{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+#picks button{width:76px;height:76px;font-size:40px;border-radius:18px}
+button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--v);background:var(--v);color:#fff;cursor:pointer}
+#err{color:#ffb4b4}
+#cam{position:fixed;inset:0;background:#000}
+#view{position:absolute;inset:0;width:100%;height:100%}
+#mini{position:absolute;top:calc(10px + env(safe-area-inset-top));left:10px;width:110px;height:110px;background:rgba(255,255,255,.92);border-radius:16px}
+#hint{position:absolute;top:calc(14px + env(safe-area-inset-top));left:132px;right:58px;font-weight:700;text-shadow:0 1px 4px #000;font-size:17px}
+#quit{position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;width:44px;padding:0;background:rgba(0,0,0,.5);border-color:#fff}
+#snap{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:84px;height:84px;border-radius:50%;border:6px solid #fff;background:var(--glow);padding:0;transition:opacity .2s,transform .2s}
+#snap:disabled{opacity:.35;background:#fff}
+#snap:not(:disabled){animation:pulse 1s infinite}
+@keyframes pulse{50%{transform:translateX(-50%) scale(1.08)}}
+@media (prefers-reduced-motion:reduce){#snap:not(:disabled){animation:none}}
+#big{width:min(80vw,360px);height:min(80vw,360px);background:#fff;border-radius:24px}
+#score{font-size:28px;color:#fbbf24}
+</style>
+</head>
+<body>
+<section id="home">
+  <h1>Shape hunt</h1>
+  <p>Pick something to build. Point your camera around: when something fits a missing part, it glows. Snap it!</p>
+  <div id="picks"></div>
+  <p id="err"></p>
+</section>
+<section id="cam" hidden>
+  <canvas id="view"></canvas>
+  <canvas id="mini"></canvas>
+  <div id="hint"></div>
+  <button id="quit" aria-label="Stop">✕</button>
+  <button id="snap" aria-label="Snap" disabled></button>
+</section>
+<section id="done" hidden>
+  <canvas id="big"></canvas>
+  <p id="score"></p>
+  <button id="again">Build another</button>
+</section>
+<video id="vid" playsinline muted autoplay hidden></video>
+<script>
+{
+const $=id=>document.getElementById(id),D=Math.PI/180,N=40;
+// ---- Shapes to build, in a 100x100 box. Each is made of parts: straight lines or curves.
+const line=(x1,y1,x2,y2,name)=>({name,pts:[...Array(N+1)].map((_,i)=>[x1+(x2-x1)*i/N,y1+(y2-y1)*i/N])});
+const arc=(cx,cy,rx,ry,a0,a1,name)=>({name,pts:[...Array(N+1)].map((_,i)=>{const a=(a0+(a1-a0)*i/N)*D;return [cx+rx*Math.cos(a),cy+ry*Math.sin(a)]})});
+const GLYPHS={
+  A:()=>[line(50,6,16,94,'the left slant'),line(50,6,84,94,'the right slant'),line(31,60,69,60,'the middle bar')],
+  D:()=>[line(24,6,24,94,'the straight side'),arc(24,50,52,44,-90,90,'the round side')],
+  O:()=>[arc(50,50,34,44,90,270,'the left curve'),arc(50,50,34,44,-90,90,'the right curve')],
+  8:()=>[arc(50,28,19,21,90,270,'the top loop, left'),arc(50,28,19,21,-90,90,'the top loop, right'),arc(50,71,25,23,90,270,'the bottom loop, left'),arc(50,71,25,23,-90,90,'the bottom loop, right')]
+};
+let parts=[],filled=[],AW=120,AH=240,variants=[],best=null,bestAt=0,stream=null,running=false,cropR=null,lastRun=0;
+
+function prepParts(){
+  for(const p of parts){
+    let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const [x,y] of p.pts){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
+    p.c=[(x0+x1)/2,(y0+y1)/2];p.ext=Math.max(x1-x0,y1-y0,10);
+    p.tan=p.pts.map((_,i)=>{const a=p.pts[Math.max(0,i-1)],b=p.pts[Math.min(N,i+1)];return Math.atan2(b[1]-a[1],b[0]-a[0])});
+  }
+}
+// Each part is tried at 4 sizes and 3 small tilts. Points carry the direction an outline must run there.
+function buildVariants(){
+  variants=parts.map(p=>{
+    const out=[];
+    for(const f of [.35,.5,.65,.8])for(const r of [-.2,0,.2]){
+      const s=f*Math.min(AW,AH)/p.ext,cr=Math.cos(r),sr=Math.sin(r);
+      const tf=([x,y])=>{const dx=(x-p.c[0])*s,dy=(y-p.c[1])*s;return [cr*dx-sr*dy,sr*dx+cr*dy]};
+      const fp=p.pts.map(tf),pts=[],offs=[];let mx=0,my=0;
+      fp.forEach(([x,y],i)=>{
+        const t=p.tan[i]+r;let a=((t%Math.PI)+Math.PI)%Math.PI;const bin=Math.floor(a/(Math.PI/8))%8;
+        pts.push([Math.round(x),Math.round(y),1<<bin]);mx=Math.max(mx,Math.abs(x)+7);my=Math.max(my,Math.abs(y)+7);
+        if(i%2===0)for(const d of [-6,-3,3,6])offs.push([Math.round(x-Math.sin(t)*d),Math.round(y+Math.cos(t)*d)]);
+      });
+      out.push({s,r,fp,pts,offs,mx:Math.ceil(mx),my:Math.ceil(my)});
+    }
+    return out;
+  });
+}
+
+// ---- Outline sketch of a frame: thin edges, each tagged with the direction it runs (8 directions).
+function edges(data,w,h){
+  const g=new Float32Array(w*h),b=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++)g[i]=.3*data[i*4]+.59*data[i*4+1]+.11*data[i*4+2];
+  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;b[i]=(g[i-w-1]+g[i-w]+g[i-w+1]+g[i-1]+g[i]+g[i+1]+g[i+w-1]+g[i+w]+g[i+w+1])/9}
+  const mag=new Float32Array(w*h),ang=new Float32Array(w*h),hist=new Uint32Array(256);
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x;
+    const gx=b[i-w+1]+2*b[i+1]+b[i+w+1]-b[i-w-1]-2*b[i-1]-b[i+w-1],gy=b[i+w-1]+2*b[i+w]+b[i+w+1]-b[i-w-1]-2*b[i-w]-b[i-w+1];
+    const m=Math.hypot(gx,gy);mag[i]=m;ang[i]=Math.atan2(gy,gx);hist[Math.min(255,m>>2)]++}
+  let cnt=0,tot=(w-4)*(h-4),p=255;while(p>0&&cnt<tot*.12)cnt+=hist[p--];
+  const thr=Math.max(60,p*4),M=new Uint8Array(w*h),A=new Uint8Array(w*h);
+  const NB=[[1,0],[1,1],[0,1],[-1,1]];
+  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x,m=mag[i];if(m<thr)continue;
+    const q=((Math.round(ang[i]/(Math.PI/4))%4)+4)%4,[dx,dy]=NB[q];
+    if(m<mag[i+dy*w+dx]||m<mag[i-dy*w-dx])continue;
+    let a=ang[i]+Math.PI/2;a=((a%Math.PI)+Math.PI)%Math.PI;const o=Math.floor(a/(Math.PI/8))%8;
+    const bits=(1<<o)|(1<<((o+1)%8))|(1<<((o+7)%8));A[i]=1;
+    for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)M[i+yy*w+xx]|=bits}
+  return {M,A};
+}
+
+// ---- Slide every missing part over the sketch; score = share of the part lying on a matching outline,
+// minus how cluttered it is just beside the part (busy carpet matches everything a little).
+function match(E){
+  let top=null;
+  variants.forEach((vs,pi)=>{if(filled[pi])return;
+    for(const v of vs){const n=v.pts.length,lim=Math.floor(n*.35);
+      for(let y=v.my;y<AH-v.my;y+=3)for(let x=v.mx;x<AW-v.mx;x+=3){
+        let miss=0,run=0,maxRun=0,k=0;
+        for(;k<n;k++){const p=v.pts[k];if(E.M[(y+p[1])*AW+x+p[0]]&p[2]){if(++run>maxRun)maxRun=run}else{run=0;if(++miss>lim)break}}
+        if(miss>lim)continue;
+        let off=0;for(const o of v.offs)if(E.A[(y+o[1])*AW+x+o[0]])off++;
+        // A real outline is one unbroken stretch; scattered dots from texture are not.
+        const on=1-miss/n,sc=(on-1.2*off/v.offs.length)*Math.min(1,maxRun/(.6*n));
+        if(!top||sc>top.sc)top={sc,on,off:off/v.offs.length,pi,v,x,y};
+      }}
+  });
+  return top;
+}
+const starsOf=sc=>sc>=.88?3:sc>=.78?2:1,GLOW=.66;
+
+function cover(){const vw=$('vid').videoWidth,vh=$('vid').videoHeight,W=innerWidth,H=innerHeight,s=Math.max(W/vw,H/vh);const sw=W/s,sh=H/s;return {sx:(vw-sw)/2,sy:(vh-sh)/2,sw,sh,W,H}}
+
+function analyze(src,c){
+  const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});
+  x.drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,AW,AH);
+  const E=edges(x.getImageData(0,0,AW,AH).data,AW,AH),m=match(E);
+  return m&&m.sc>=GLOW?m:null;
+}
+
+function drawPart(ctx,p,G,style){ctx.beginPath();p.pts.forEach(([x,y],i)=>i?ctx.lineTo(x*G,y*G):ctx.moveTo(x*G,y*G));Object.assign(ctx,style);ctx.stroke()}
+function drawGlyph(cv,hi){
+  const S=cv.clientWidth,dpr=devicePixelRatio||1;cv.width=S*dpr;cv.height=S*dpr;
+  const ctx=cv.getContext('2d'),G=S*dpr/100*.86,O=S*dpr*.07;
+  ctx.setTransform(1,0,0,1,O,O);ctx.lineCap='round';ctx.lineJoin='round';
+  parts.forEach((p,i)=>{
+    const f=filled[i];
+    if(f){const t=document.createElement('canvas');t.width=cv.width;t.height=cv.height;const tx=t.getContext('2d');
+      tx.setTransform(G,0,0,G,O,O);tx.translate(p.c[0],p.c[1]);tx.rotate(-f.r);tx.scale(1/f.s,1/f.s);tx.translate(-f.x,-f.y);tx.drawImage(f.shot,0,0);
+      tx.setTransform(1,0,0,1,O,O);tx.globalCompositeOperation='destination-in';drawPart(tx,p,G,{lineWidth:15*G,strokeStyle:'#000',lineCap:'round'});
+      ctx.drawImage(t,-O,-O)}
+    else drawPart(ctx,p,G,{lineWidth:15*G,strokeStyle:i===hi?'rgba(255,200,0,.85)':'rgba(124,58,237,.16)'});
+    if(!f){ctx.setLineDash([3*G,3*G]);drawPart(ctx,p,G,{lineWidth:1.6*G,strokeStyle:'#7c3aed'});ctx.setLineDash([])}
+  });
+}
+
+function frame(){
+  if(!running)return;
+  const v=$('vid'),cv=$('view');
+  if(v.videoWidth){
+    const c=cover(),dpr=devicePixelRatio||1;if(cv.width!==Math.round(c.W*dpr)){cv.width=Math.round(c.W*dpr);cv.height=Math.round(c.H*dpr)}
+    const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.drawImage(v,c.sx,c.sy,c.sw,c.sh,0,0,c.W,c.H);
+    const now=performance.now();
+    if(now-lastRun>120){lastRun=now;const ah=Math.round(AW*c.H/c.W);if(ah!==AH){AH=ah;buildVariants()}const m=analyze(v,c);if(m){best=m;bestAt=now;cropR=c}}
+    const live=best&&now-bestAt<400;
+    if(live){const k=c.W/AW,t=(Math.sin(now/150)+1)/2;
+      ctx.beginPath();best.v.fp.forEach(([x,y],i)=>{const X=(best.x+x)*k,Y=(best.y+y)*k;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});
+      ctx.lineCap='round';ctx.lineJoin='round';ctx.shadowColor='#ffe14d';ctx.shadowBlur=18+10*t;ctx.lineWidth=9;ctx.strokeStyle=`rgba(255,225,77,${.6+.4*t})`;ctx.stroke();ctx.shadowBlur=0;
+      const st=starsOf(best.sc);ctx.font='bold 26px system-ui';ctx.fillStyle='#ffe14d';ctx.textAlign='center';ctx.fillText('★'.repeat(st)+'☆'.repeat(3-st),(best.x)*k,(best.y-best.v.my)*k-6)}
+    $('snap').disabled=!live;
+    const hiNow=live?best.pi:-1;if(hiNow!==$('mini').dataset.hi){$('mini').dataset.hi=hiNow;drawGlyph($('mini'),hiNow)}
+    $('hint').textContent=live?`That fits ${parts[best.pi].name}! Snap it!`:'Look around for shapes like the dotted parts…';
+  }
+  requestAnimationFrame(frame);
+}
+
+function snapFrom(src,m,c){
+  const sc=Math.min(1,1600/c.sw),shot=document.createElement('canvas');shot.width=Math.round(c.sw*sc);shot.height=Math.round(c.sh*sc);
+  shot.getContext('2d').drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,shot.width,shot.height);
+  const F=shot.width/AW;filled[m.pi]={shot,x:m.x*F,y:m.y*F,s:m.v.s*F,r:m.v.r,stars:starsOf(m.sc)};
+}
+$('snap').addEventListener('click',()=>{
+  if(!best)return;snapFrom($('vid'),best,cropR);best=null;$('mini').dataset.hi='x';
+  if(filled.every(Boolean))finish();
+});
+
+async function start(key){
+  parts=GLYPHS[key]();filled=parts.map(()=>null);prepParts();best=null;$('err').textContent='';
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}},audio:false})}
+  catch(e){$('err').textContent='The camera could not start: '+(e.message||e.name)+'. Allow camera access and try again.';return}
+  const v=$('vid');v.srcObject=stream;await v.play().catch(()=>{});
+  $('home').hidden=true;$('done').hidden=true;$('cam').hidden=false;AH=0;running=true;$('mini').dataset.hi='x';requestAnimationFrame(frame);
+}
+function stop(){running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
+function finish(){stop();$('cam').hidden=true;$('done').hidden=false;drawGlyph($('big'),-1);const n=filled.reduce((a,f)=>a+f.stars,0);$('score').textContent=`★ ${n} of ${filled.length*3}`}
+$('quit').addEventListener('click',()=>{stop();$('cam').hidden=true;$('home').hidden=false});
+$('again').addEventListener('click',()=>{$('done').hidden=true;$('home').hidden=false});
+$('picks').innerHTML=Object.keys(GLYPHS).map(k=>`<button data-k="${k}">${k}</button>`).join('');
+$('picks').addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)start(k)});
+
+// Test hook: run the matcher on any picture, without a camera.
+window.__t={setGlyph(k,w,h){parts=GLYPHS[k]();filled=parts.map(()=>null);prepParts();AH=Math.round(AW*h/w);buildVariants()},
+  run(img){const c={sx:0,sy:0,sw:img.width,sh:img.height,W:img.width,H:img.height};const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,AW,AH);const m=match(edges(x.getImageData(0,0,AW,AH).data,AW,AH));return m?{part:parts[m.pi].name,sc:+m.sc.toFixed(2),on:+m.on.toFixed(2),off:+m.off.toFixed(2),stars:starsOf(m.sc),glow:m.sc>=GLOW,x:m.x,y:m.y,f:m.v.s}:null},
+  get filled(){return filled}};
+}
+</script>
+</body>
+</html>
