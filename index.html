@@ -8,39 +8,42 @@
 :root{--v:#7c3aed;--glow:#ffe14d}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:#16121c;color:#f3eefc;font:17px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;height:100svh}
-section[hidden]{display:none}
+[hidden]{display:none!important}
 #home,#done{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;height:100svh;padding:24px;text-align:center}
 h1{margin:0;font-size:36px;line-height:1.05}
 p{margin:0;max-width:32ch}
 #picks{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
 #picks button{width:76px;height:76px;font-size:40px;border-radius:18px}
 button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--v);background:var(--v);color:#fff;cursor:pointer}
-#err{color:#ffb4b4}
+button:disabled{opacity:.4}
+#status{color:#cbb8f5;font-size:15px}
 #cam{position:fixed;inset:0;background:#000}
 #view{position:absolute;inset:0;width:100%;height:100%}
 #mini{position:absolute;top:calc(10px + env(safe-area-inset-top));left:10px;width:110px;height:110px;background:rgba(255,255,255,.92);border-radius:16px}
 #hint{position:absolute;top:calc(14px + env(safe-area-inset-top));left:132px;right:58px;font-weight:700;text-shadow:0 1px 4px #000;font-size:17px}
 #quit{position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;width:44px;padding:0;background:rgba(0,0,0,.5);border-color:#fff}
-#snap{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:84px;height:84px;border-radius:50%;border:6px solid #fff;background:var(--glow);padding:0;transition:opacity .2s,transform .2s}
+#snap{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:84px;height:84px;border-radius:50%;border:6px solid #fff;background:var(--glow);padding:0}
 #snap:disabled{opacity:.35;background:#fff}
 #snap:not(:disabled){animation:pulse 1s infinite}
 @keyframes pulse{50%{transform:translateX(-50%) scale(1.08)}}
 @media (prefers-reduced-motion:reduce){#snap:not(:disabled){animation:none}}
+#toast{position:absolute;left:0;right:0;top:40%;text-align:center;font-size:34px;font-weight:800;color:var(--glow);text-shadow:0 2px 10px #000;pointer-events:none;opacity:0;transition:opacity .3s}
 #big{width:min(80vw,360px);height:min(80vw,360px);background:#fff;border-radius:24px}
-#score{font-size:28px;color:#fbbf24}
+#score{font-size:26px;color:#fbbf24}
 </style>
 </head>
 <body>
 <section id="home">
   <h1>Shape hunt</h1>
-  <p>Pick something to build. Point your camera around: when something fits a missing part, it glows. Snap it!</p>
+  <p>Pick something to build. Point your camera around: when something fits, it glows. Snap it! Find the whole shape at once for a big bonus.</p>
   <div id="picks"></div>
-  <p id="err"></p>
+  <p id="status">Loading the shape finder (about 10 MB, first time only)…</p>
 </section>
 <section id="cam" hidden>
   <canvas id="view"></canvas>
   <canvas id="mini"></canvas>
   <div id="hint"></div>
+  <div id="toast"></div>
   <button id="quit" aria-label="Stop">✕</button>
   <button id="snap" aria-label="Snap" disabled></button>
 </section>
@@ -52,108 +55,134 @@ button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius
 <video id="vid" playsinline muted autoplay hidden></video>
 <script>
 {
-const $=id=>document.getElementById(id),D=Math.PI/180,N=40;
-// ---- Shapes to build, in a 100x100 box. Each is made of parts: straight lines or curves.
-const line=(x1,y1,x2,y2,name)=>({name,pts:[...Array(N+1)].map((_,i)=>[x1+(x2-x1)*i/N,y1+(y2-y1)*i/N])});
-const arc=(cx,cy,rx,ry,a0,a1,name)=>({name,pts:[...Array(N+1)].map((_,i)=>{const a=(a0+(a1-a0)*i/N)*D;return [cx+rx*Math.cos(a),cy+ry*Math.sin(a)]})});
+const $=id=>document.getElementById(id),PI=Math.PI,D=PI/180;
+let cvReady=false;
+// ---- Each shape is its outline as continuous paths (no split into parts). 100x100 box.
+function dense(pts,closed){ // resample a path every 2 units, with direction and "curvy" flag
+  const P=closed?[...pts,pts[0]]:pts,L=[0];for(let i=1;i<P.length;i++)L.push(L[i-1]+Math.hypot(P[i][0]-P[i-1][0],P[i][1]-P[i-1][1]));
+  const tot=L[L.length-1],n=Math.max(2,Math.round(tot/2)),out=[];let j=0;
+  for(let k=0;k<(closed?n:n+1);k++){const d=tot*k/n;while(j<P.length-2&&L[j+1]<d)j++;const t=(d-L[j])/((L[j+1]-L[j])||1);out.push([P[j][0]+(P[j+1][0]-P[j][0])*t,P[j][1]+(P[j+1][1]-P[j][1])*t])}
+  const m=out.length,at=i=>out[closed?(i+m)%m:Math.max(0,Math.min(m-1,i))];
+  const tan=out.map((_,i)=>{const a=at(i-1),b=at(i+1);return Math.atan2(b[1]-a[1],b[0]-a[0])});
+  const curvy=out.map((_,i)=>{const t0=tan[closed?(i-2+m)%m:Math.max(0,i-2)],t1=tan[closed?(i+2)%m:Math.min(m-1,i+2)];let d=Math.abs(t1-t0);if(d>PI)d=2*PI-d;return d>.12&&d<1.2});
+  return {pts:out,tan,curvy,closed};
+}
+const ell=(cx,cy,rx,ry,a0=0,a1=360,n=180)=>[...Array(n)].map((_,i)=>{const a=(a0+(a1-a0)*i/(a1===360&&a0===0?n:n-1))*D;return [cx+rx*Math.cos(a),cy+ry*Math.sin(a)]});
 const GLYPHS={
-  A:()=>[line(50,6,16,94,'the left slant'),line(50,6,84,94,'the right slant'),line(31,60,69,60,'the middle bar')],
-  D:()=>[line(24,6,24,94,'the straight side'),arc(24,50,52,44,-90,90,'the round side')],
-  O:()=>[arc(50,50,34,44,90,270,'the left curve'),arc(50,50,34,44,-90,90,'the right curve')],
-  8:()=>[arc(50,28,19,21,90,270,'the top loop, left'),arc(50,28,19,21,-90,90,'the top loop, right'),arc(50,71,25,23,90,270,'the bottom loop, left'),arc(50,71,25,23,-90,90,'the bottom loop, right')]
+  A:()=>[dense([[16,94],[50,6],[84,94]],false),dense([[31,60],[69,60]],false)],
+  C:()=>[dense(ell(52,50,36,44,40,320),false)],
+  D:()=>[dense([[24,94],[24,6],...ell(24,50,52,44,-90,90).slice(1,-1)],true)],
+  O:()=>[dense(ell(50,50,34,44),true)],
+  8:()=>[dense(ell(50,28,19,21),true),dense(ell(50,71,25,23),true)]
 };
-let parts=[],filled=[],AW=120,AH=240,variants=[],best=null,bestAt=0,stream=null,running=false,cropR=null,lastRun=0;
+const CURVE_W=2.5,TOL=1.5,MINRUN=8,GAP=2,GLOW=.35,WHOLE=.85,NB=12;
+let glyph='',paths=[],NP=0,PX,PY,PT,PW,PC,PS,PATH,FILLED,WTOT=0,VARS=[],AW=128,AH=256;
+let snaps=[],best=null,bestAt=0,stream=null,running=false,cropR=null,lastRun=0,busy=false;
 
-function prepParts(){
-  for(const p of parts){
-    let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const [x,y] of p.pts){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
-    p.c=[(x0+x1)/2,(y0+y1)/2];p.ext=Math.max(x1-x0,y1-y0,10);
-    p.tan=p.pts.map((_,i)=>{const a=p.pts[Math.max(0,i-1)],b=p.pts[Math.min(N,i+1)];return Math.atan2(b[1]-a[1],b[0]-a[0])});
-  }
+function setGlyph(k){
+  glyph=k;paths=GLYPHS[k]();NP=paths.reduce((a,p)=>a+p.pts.length,0);
+  PX=new Float32Array(NP);PY=new Float32Array(NP);PT=new Float32Array(NP);PW=new Float32Array(NP);PATH=[];FILLED=new Uint8Array(NP);WTOT=0;
+  PC=new Float32Array(NP);PS=new Float32Array(NP);
+  let i=0;paths.forEach(p=>{const a=i;p.pts.forEach((q,j)=>{PX[i]=q[0];PY[i]=q[1];PT[i]=p.tan[j];PC[i]=Math.cos(p.tan[j]);PS[i]=Math.sin(p.tan[j]);PW[i]=p.curvy[j]?CURVE_W:1;WTOT+=PW[i];i++});PATH.push({a,n:p.pts.length,closed:p.closed})});
+  VARS=[];
+  for(const f of [.45,.6,.75,.9,1.05,1.25,1.45])for(const r of [-.12,0,.12])VARS.push(pose(f*AW/100,1,r));
 }
-// Each part is tried at 4 sizes and 3 small tilts. Points carry the direction an outline must run there.
-function buildVariants(){
-  variants=parts.map(p=>{
-    const out=[];
-    for(const f of [.35,.5,.65,.8])for(const r of [-.2,0,.2]){
-      const s=f*Math.min(AW,AH)/p.ext,cr=Math.cos(r),sr=Math.sin(r);
-      const tf=([x,y])=>{const dx=(x-p.c[0])*s,dy=(y-p.c[1])*s;return [cr*dx-sr*dy,sr*dx+cr*dy]};
-      const fp=p.pts.map(tf),pts=[],offs=[];let mx=0,my=0;
-      fp.forEach(([x,y],i)=>{
-        const t=p.tan[i]+r;let a=((t%Math.PI)+Math.PI)%Math.PI;const bin=Math.floor(a/(Math.PI/8))%8;
-        pts.push([Math.round(x),Math.round(y),1<<bin]);mx=Math.max(mx,Math.abs(x)+7);my=Math.max(my,Math.abs(y)+7);
-        if(i%2===0)for(const d of [-6,-3,3,6])offs.push([Math.round(x-Math.sin(t)*d),Math.round(y+Math.cos(t)*d)]);
-      });
-      out.push({s,r,fp,pts,offs,mx:Math.ceil(mx),my:Math.ceil(my)});
-    }
-    return out;
-  });
+// A pose = the outline placed at size s, stretched sideways by ax, tilted by r (relative to its centre).
+function pose(s,ax,r){
+  const c=Math.cos(r),sn=Math.sin(r),v={s,ax,r,ox:new Int16Array(NP),oy:new Int16Array(NP),fx:new Float32Array(NP),fy:new Float32Array(NP),bin:new Uint8Array(NP),nx:new Float32Array(NP),ny:new Float32Array(NP)};
+  for(let k=0;k<NP;k++){const dx=(PX[k]-50)*s*ax,dy=(PY[k]-50)*s,x=c*dx-sn*dy,y=sn*dx+c*dy;
+    const tx0=PC[k]*ax,ty0=PS[k],tx=c*tx0-sn*ty0,ty=sn*tx0+c*ty0,t=Math.atan2(ty,tx);
+    v.fx[k]=x;v.fy[k]=y;v.ox[k]=Math.round(x);v.oy[k]=Math.round(y);
+    const a=((t%PI)+PI)%PI;v.bin[k]=Math.floor(a/(PI/NB))%NB;const L=Math.hypot(tx,ty)||1;v.nx[k]=-ty/L;v.ny[k]=tx/L}
+  return v;
 }
 
-// ---- Outline sketch of a frame: thin edges, each tagged with the direction it runs (8 directions).
-function edges(data,w,h){
-  const g=new Float32Array(w*h),b=new Float32Array(w*h);
-  for(let i=0;i<w*h;i++)g[i]=.3*data[i*4]+.59*data[i*4+1]+.11*data[i*4+2];
-  for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=y*w+x;b[i]=(g[i-w-1]+g[i-w]+g[i-w+1]+g[i-1]+g[i]+g[i+1]+g[i+w-1]+g[i+w]+g[i+w+1])/9}
-  const mag=new Float32Array(w*h),ang=new Float32Array(w*h),hist=new Uint32Array(256);
-  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x;
-    const gx=b[i-w+1]+2*b[i+1]+b[i+w+1]-b[i-w-1]-2*b[i-1]-b[i+w-1],gy=b[i+w-1]+2*b[i+w]+b[i+w+1]-b[i-w-1]-2*b[i-w]-b[i-w+1];
-    const m=Math.hypot(gx,gy);mag[i]=m;ang[i]=Math.atan2(gy,gx);hist[Math.min(255,m>>2)]++}
-  let cnt=0,tot=(w-4)*(h-4),p=255;while(p>0&&cnt<tot*.12)cnt+=hist[p--];
-  const thr=Math.max(60,p*4),M=new Uint8Array(w*h),A=new Uint8Array(w*h);
-  const NB=[[1,0],[1,1],[0,1],[-1,1]];
-  for(let y=2;y<h-2;y++)for(let x=2;x<w-2;x++){const i=y*w+x,m=mag[i];if(m<thr)continue;
-    const q=((Math.round(ang[i]/(Math.PI/4))%4)+4)%4,[dx,dy]=NB[q];
-    if(m<mag[i+dy*w+dx]||m<mag[i-dy*w-dx])continue;
-    let a=ang[i]+Math.PI/2;a=((a%Math.PI)+Math.PI)%Math.PI;const o=Math.floor(a/(Math.PI/8))%8;
-    const bits=(1<<o)|(1<<((o+1)%8))|(1<<((o+7)%8));A[i]=1;
-    for(let yy=-1;yy<=1;yy++)for(let xx=-1;xx<=1;xx++)M[i+yy*w+xx]|=bits}
-  return {M,A};
+// ---- Outline sketch with OpenCV: Canny edges, split by direction, and a distance map per direction
+// ("how far is the nearest outline running this way?").
+function maps(img){
+  const src=cv.matFromImageData(img),gray=new cv.Mat(),blur=new cv.Mat(),ed=new cv.Mat(),gx=new cv.Mat(),gy=new cv.Mat();
+  cv.cvtColor(src,gray,cv.COLOR_RGBA2GRAY);cv.GaussianBlur(gray,blur,new cv.Size(5,5),0);
+  cv.Sobel(blur,gx,cv.CV_32F,1,0,3);cv.Sobel(blur,gy,cv.CV_32F,0,1,3);
+  const GX=gx.data32F,GY=gy.data32F,n=AW*AH,mags=new Float32Array(n);
+  for(let i=0;i<n;i++)mags[i]=Math.hypot(GX[i],GY[i]);
+  const sorted=Float32Array.from(mags).sort(),hi=Math.max(60,sorted[Math.floor(n*.88)]),lo=hi*.4;
+  cv.Canny(blur,ed,lo,hi,3,true);
+  const E=ed.data,masks=[...Array(NB)].map(()=>new Uint8Array(n).fill(255));
+  for(let i=0;i<n;i++)if(E[i]){let a=Math.atan2(GY[i],GX[i])+PI/2;a=((a%PI)+PI)%PI;masks[Math.floor(a/(PI/NB))%NB][i]=0}
+  const dt=arr=>{const m=cv.matFromArray(AH,AW,cv.CV_8UC1,arr),d=new cv.Mat();cv.distanceTransform(m,d,cv.DIST_L2,3);const o=new Float32Array(d.data32F);m.delete();d.delete();return o};
+  const ds=masks.map(dt),C=ds.map((_,b)=>{const a=ds[(b+NB-1)%NB],m=ds[b],c=ds[(b+1)%NB],o=new Float32Array(n);for(let i=0;i<n;i++)o[i]=Math.min(a[i],m[i],c[i]);return o});
+  [src,gray,blur,ed,gx,gy].forEach(m=>m.delete());
+  return {C};
 }
 
-// ---- Slide every missing part over the sketch; score = share of the part lying on a matching outline,
-// minus how cluttered it is just beside the part (busy carpet matches everything a little).
-function match(E){
+// ---- Slide the WHOLE outline over the sketch at many sizes and spots. For each spot, find the longest
+// unbroken stretch(es) that lie on real outlines. Score = share of the outline covered (curves count extra).
+function bestRun(hit,P){
+  let bw=0,bs=0,bl=0,w=0,start=0,len=0,gap=0,hits=0;const L=P.closed?2*P.n:P.n;
+  for(let j=0;j<L;j++){const k=P.a+(j%P.n);
+    if(hit[k]<=TOL){if(len===0)start=j;len+=gap+1;gap=0;w+=PW[k];hits++;
+      if(len>P.n)break;if(hits>=MINRUN&&w>bw){bw=w;bs=start;bl=len}}
+    else if(len>0&&++gap>GAP){len=0;w=0;gap=0;hits=0}}
+  return {w:bw,start:bs,len:bl,P};
+}
+function cover1(M,v,cx,cy,hit){
+  let any=0;
+  for(let k=0;k<NP;k++){const x=cx+v.ox[k],y=cy+v.oy[k];
+    if(FILLED[k]||x<0||y<0||x>=AW||y>=AH){hit[k]=99;continue}const d=M.C[v.bin[k]][y*AW+x];hit[k]=d;if(d<=TOL)any++}
+  if(any<MINRUN)return null;
+  let w=0;const segs=[];for(const P of PATH){const r=bestRun(hit,P);if(r.w>0){w+=r.w;segs.push(r)}}
+  return {frac:w/WTOT,segs};
+}
+// Chance check: copy the matched stretch 6px to each side. If the copies ALSO land on matching outlines
+// on both sides, the spot is just busy texture, and the match is discounted.
+function detail(M,b,hit){
+  const v=b.v,inb=(x,y)=>x>=0&&y>=0&&x<AW&&y<AH;let cnt=0,dsum=0,sa=0,sb=0;
+  for(const s of b.segs)for(let j=0;j<s.len;j++){const k=s.P.a+((s.start+j)%s.P.n);if(hit[k]>TOL)continue;cnt++;dsum+=hit[k];
+    const C=M.C[v.bin[k]],xa=Math.round(b.cx+v.fx[k]+v.nx[k]*6),ya=Math.round(b.cy+v.fy[k]+v.ny[k]*6),xb=Math.round(b.cx+v.fx[k]-v.nx[k]*6),yb=Math.round(b.cy+v.fy[k]-v.ny[k]*6);
+    if(inb(xa,ya)&&C[ya*AW+xa]<=TOL)sa++;if(inb(xb,yb)&&C[yb*AW+xb]<=TOL)sb++}
+  const chance=Math.min(sa,sb)/Math.max(1,cnt),q=Math.max(0,1-chance*2.5);
+  return {...b,md:dsum/Math.max(1,cnt),chance,q,score:b.frac*q};
+}
+function search(M,all){
+  const hit=new Float32Array(NP),cands=[];
+  // 1) Rough pass: a few sizes and tilts, every 4 pixels.
+  for(const v of VARS)for(let cy=0;cy<AH;cy+=4)for(let cx=0;cx<AW;cx+=4){const r=cover1(M,v,cx,cy,hit);if(r&&r.frac>=GLOW*.6)cands.push({frac:r.frac,v,cx,cy})}
+  cands.sort((a,b)=>b.frac-a.frac);
+  const picks=[];for(const c of cands){if(picks.length>=8)break;if(picks.some(p=>Math.abs(p.v.s-c.v.s)<.01&&Math.abs(p.cx-c.cx)<12&&Math.abs(p.cy-c.cy)<12))continue;picks.push(c)}
+  // 2) Fine-tune the best few: nudge size, stretch, tilt and position, twice.
   let top=null;
-  variants.forEach((vs,pi)=>{if(filled[pi])return;
-    for(const v of vs){const n=v.pts.length,lim=Math.floor(n*.35);
-      for(let y=v.my;y<AH-v.my;y+=3)for(let x=v.mx;x<AW-v.mx;x+=3){
-        let miss=0,run=0,maxRun=0,k=0;
-        for(;k<n;k++){const p=v.pts[k];if(E.M[(y+p[1])*AW+x+p[0]]&p[2]){if(++run>maxRun)maxRun=run}else{run=0;if(++miss>lim)break}}
-        if(miss>lim)continue;
-        let off=0;for(const o of v.offs)if(E.A[(y+o[1])*AW+x+o[0]])off++;
-        // A real outline is one unbroken stretch; scattered dots from texture are not.
-        const on=1-miss/n,sc=(on-1.2*off/v.offs.length)*Math.min(1,maxRun/(.6*n));
-        if(!top||sc>top.sc)top={sc,on,off:off/v.offs.length,pi,v,x,y};
-      }}
-  });
-  return top;
+  for(const c0 of picks){
+    let cur=c0;
+    for(let round=0;round<3;round++){let bl=null;
+      for(const ds of [.94,1,1.06])for(const da of [.92,1,1.08])for(const dr of [-.05,0,.05]){
+        const v=(ds===1&&da===1&&dr===0)?cur.v:pose(cur.v.s*ds,Math.min(1.32,Math.max(.85,cur.v.ax*da)),Math.min(.2,Math.max(-.2,cur.v.r+dr)));
+        for(let dy=-4;dy<=4;dy+=2)for(let dx=-4;dx<=4;dx+=2){const r=cover1(M,v,cur.cx+dx,cur.cy+dy,hit);if(r&&(!bl||r.frac>bl.frac))bl={...r,v,cx:cur.cx+dx,cy:cur.cy+dy}}}
+      if(bl)cur=bl}
+    if(!cur.segs)continue;
+    cover1(M,cur.v,cur.cx,cur.cy,hit);const d=detail(M,cur,hit);
+    if(!top||d.score>top.score)top=d;
+  }
+  return top&&(all||top.score>=GLOW)?top:null;
 }
-const starsOf=sc=>sc>=.88?3:sc>=.78?2:1,GLOW=.66;
+const starsOf=m=>m.md<=.55?3:m.md<=.9?2:1;
 
 function cover(){const vw=$('vid').videoWidth,vh=$('vid').videoHeight,W=innerWidth,H=innerHeight,s=Math.max(W/vw,H/vh);const sw=W/s,sh=H/s;return {sx:(vw-sw)/2,sy:(vh-sh)/2,sw,sh,W,H}}
-
 function analyze(src,c){
   const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});
-  x.drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,AW,AH);
-  const E=edges(x.getImageData(0,0,AW,AH).data,AW,AH),m=match(E);
-  return m&&m.sc>=GLOW?m:null;
+  x.drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,AW,AH);return search(maps(x.getImageData(0,0,AW,AH)));
 }
 
-function drawPart(ctx,p,G,style){ctx.beginPath();p.pts.forEach(([x,y],i)=>i?ctx.lineTo(x*G,y*G):ctx.moveTo(x*G,y*G));Object.assign(ctx,style);ctx.stroke()}
-function drawGlyph(cv,hi){
+function segPath(ctx,s,map){ctx.beginPath();for(let j=0;j<s.len;j++){const k=s.P.a+((s.start+j)%s.P.n),[X,Y]=map(k);j?ctx.lineTo(X,Y):ctx.moveTo(X,Y)}}
+function drawGlyph(cv,live){
   const S=cv.clientWidth,dpr=devicePixelRatio||1;cv.width=S*dpr;cv.height=S*dpr;
-  const ctx=cv.getContext('2d'),G=S*dpr/100*.86,O=S*dpr*.07;
-  ctx.setTransform(1,0,0,1,O,O);ctx.lineCap='round';ctx.lineJoin='round';
-  parts.forEach((p,i)=>{
-    const f=filled[i];
-    if(f){const t=document.createElement('canvas');t.width=cv.width;t.height=cv.height;const tx=t.getContext('2d');
-      tx.setTransform(G,0,0,G,O,O);tx.translate(p.c[0],p.c[1]);tx.rotate(-f.r);tx.scale(1/f.s,1/f.s);tx.translate(-f.x,-f.y);tx.drawImage(f.shot,0,0);
-      tx.setTransform(1,0,0,1,O,O);tx.globalCompositeOperation='destination-in';drawPart(tx,p,G,{lineWidth:15*G,strokeStyle:'#000',lineCap:'round'});
-      ctx.drawImage(t,-O,-O)}
-    else drawPart(ctx,p,G,{lineWidth:15*G,strokeStyle:i===hi?'rgba(255,200,0,.85)':'rgba(124,58,237,.16)'});
-    if(!f){ctx.setLineDash([3*G,3*G]);drawPart(ctx,p,G,{lineWidth:1.6*G,strokeStyle:'#7c3aed'});ctx.setLineDash([])}
-  });
+  const ctx=cv.getContext('2d'),G=S*dpr/100*.86,O=S*dpr*.07,g=k=>[PX[k]*G+O,PY[k]*G+O];
+  ctx.lineCap='round';ctx.lineJoin='round';
+  PATH.forEach(P=>{const s={P,start:0,len:P.closed?P.n+1:P.n};segPath(ctx,s,g);ctx.lineWidth=14*G;ctx.strokeStyle='rgba(124,58,237,.15)';ctx.stroke();ctx.setLineDash([3*G,3*G]);ctx.lineWidth=1.5*G;ctx.strokeStyle='#7c3aed';ctx.stroke();ctx.setLineDash([])});
+  for(const sn of snaps){const t=document.createElement('canvas');t.width=cv.width;t.height=cv.height;const tx=t.getContext('2d');
+    tx.setTransform(G,0,0,G,O,O);tx.translate(50,50);tx.scale(1/(sn.s*sn.ax),1/sn.s);tx.rotate(-sn.r);tx.translate(-sn.cx,-sn.cy);tx.drawImage(sn.shot,0,0,sn.shot.width/sn.F,sn.shot.height/sn.F);
+    tx.setTransform(1,0,0,1,0,0);tx.globalCompositeOperation='destination-in';tx.lineCap='round';tx.lineJoin='round';
+    for(const s of sn.segs){segPath(tx,s,g);tx.lineWidth=14*G;tx.strokeStyle='#000';tx.stroke()}ctx.drawImage(t,0,0)}
+  if(live)for(const s of live.segs){segPath(ctx,s,g);ctx.lineWidth=14*G;ctx.strokeStyle='rgba(255,200,0,.85)';ctx.stroke()}
 }
 
 function frame(){
@@ -163,48 +192,63 @@ function frame(){
     const c=cover(),dpr=devicePixelRatio||1;if(cv.width!==Math.round(c.W*dpr)){cv.width=Math.round(c.W*dpr);cv.height=Math.round(c.H*dpr)}
     const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.drawImage(v,c.sx,c.sy,c.sw,c.sh,0,0,c.W,c.H);
     const now=performance.now();
-    if(now-lastRun>120){lastRun=now;const ah=Math.round(AW*c.H/c.W);if(ah!==AH){AH=ah;buildVariants()}const m=analyze(v,c);if(m){best=m;bestAt=now;cropR=c}}
-    const live=best&&now-bestAt<400;
-    if(live){const k=c.W/AW,t=(Math.sin(now/150)+1)/2;
-      ctx.beginPath();best.v.fp.forEach(([x,y],i)=>{const X=(best.x+x)*k,Y=(best.y+y)*k;i?ctx.lineTo(X,Y):ctx.moveTo(X,Y)});
-      ctx.lineCap='round';ctx.lineJoin='round';ctx.shadowColor='#ffe14d';ctx.shadowBlur=18+10*t;ctx.lineWidth=9;ctx.strokeStyle=`rgba(255,225,77,${.6+.4*t})`;ctx.stroke();ctx.shadowBlur=0;
-      const st=starsOf(best.sc);ctx.font='bold 26px system-ui';ctx.fillStyle='#ffe14d';ctx.textAlign='center';ctx.fillText('★'.repeat(st)+'☆'.repeat(3-st),(best.x)*k,(best.y-best.v.my)*k-6)}
+    if(!busy&&now-lastRun>150){busy=true;lastRun=now;AH=Math.round(AW*c.H/c.W);const m=analyze(v,c);if(m){best=m;bestAt=now;cropR=c}busy=false}
+    const live=best&&now-bestAt<450;
+    if(live){const k=c.W/AW,t=(Math.sin(now/150)+1)/2,mp=i=>[(best.cx+best.v.fx[i])*k,(best.cy+best.v.fy[i])*k];
+      ctx.lineCap='round';ctx.lineJoin='round';ctx.shadowColor='#ffe14d';ctx.shadowBlur=18+10*t;ctx.lineWidth=9;ctx.strokeStyle=`rgba(255,225,77,${.6+.4*t})`;
+      for(const s of best.segs){segPath(ctx,s,mp);ctx.stroke()}ctx.shadowBlur=0}
     $('snap').disabled=!live;
-    const hiNow=live?best.pi:-1;if(hiNow!==$('mini').dataset.hi){$('mini').dataset.hi=hiNow;drawGlyph($('mini'),hiNow)}
-    $('hint').textContent=live?`That fits ${parts[best.pi].name}! Snap it!`:'Look around for shapes like the dotted parts…';
+    const tag=live?best.cx+','+best.cy+','+best.score.toFixed(2):'';if(tag!==$('mini').dataset.t){$('mini').dataset.t=tag;drawGlyph($('mini'),live?best:null)}
+    $('hint').textContent=live?(best.frac>=WHOLE?`WOW, that's the whole ${glyph}! Snap it!`:`That fits ${Math.round(best.frac*100)}% of the ${glyph}! Snap it!`):'Look around for shapes like the dotted outline…';
   }
   requestAnimationFrame(frame);
 }
 
+function toast(t){$('toast').textContent=t;$('toast').style.opacity=1;setTimeout(()=>$('toast').style.opacity=0,1400)}
 function snapFrom(src,m,c){
   const sc=Math.min(1,1600/c.sw),shot=document.createElement('canvas');shot.width=Math.round(c.sw*sc);shot.height=Math.round(c.sh*sc);
   shot.getContext('2d').drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,shot.width,shot.height);
-  const F=shot.width/AW;filled[m.pi]={shot,x:m.x*F,y:m.y*F,s:m.v.s*F,r:m.v.r,stars:starsOf(m.sc)};
+  const whole=m.frac>=WHOLE,stars=starsOf(m)+(whole?5:0);
+  snaps.push({shot,F:shot.width/AW,cx:m.cx,cy:m.cy,s:m.v.s,ax:m.v.ax,r:m.v.r,segs:m.segs,stars});
+  for(const s of m.segs)for(let j=0;j<s.len;j++)FILLED[s.P.a+((s.start+j)%s.P.n)]=1;
+  if(whole)for(let k=0;k<NP;k++)FILLED[k]=1;
+  return {whole,stars};
 }
+function filledShare(){let f=0;for(let k=0;k<NP;k++)f+=FILLED[k];return f/NP}
 $('snap').addEventListener('click',()=>{
-  if(!best)return;snapFrom($('vid'),best,cropR);best=null;$('mini').dataset.hi='x';
-  if(filled.every(Boolean))finish();
+  if(!best)return;const r=snapFrom($('vid'),best,cropR);best=null;$('mini').dataset.t='x';
+  toast(r.whole?'WHOLE SHAPE! +5 ★':'★'.repeat(r.stars));
+  if(filledShare()>=.9)setTimeout(finish,900);
 });
 
-async function start(key){
-  parts=GLYPHS[key]();filled=parts.map(()=>null);prepParts();best=null;$('err').textContent='';
+async function start(k){
+  setGlyph(k);snaps=[];best=null;
   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}},audio:false})}
-  catch(e){$('err').textContent='The camera could not start: '+(e.message||e.name)+'. Allow camera access and try again.';return}
+  catch(e){$('status').textContent='The camera could not start: '+(e.message||e.name)+'. Allow camera access and try again.';return}
   const v=$('vid');v.srcObject=stream;await v.play().catch(()=>{});
-  $('home').hidden=true;$('done').hidden=true;$('cam').hidden=false;AH=0;running=true;$('mini').dataset.hi='x';requestAnimationFrame(frame);
+  $('home').hidden=true;$('done').hidden=true;$('cam').hidden=false;running=true;$('mini').dataset.t='x';requestAnimationFrame(frame);
 }
 function stop(){running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
-function finish(){stop();$('cam').hidden=true;$('done').hidden=false;drawGlyph($('big'),-1);const n=filled.reduce((a,f)=>a+f.stars,0);$('score').textContent=`★ ${n} of ${filled.length*3}`}
+function finish(){stop();$('cam').hidden=true;$('done').hidden=false;drawGlyph($('big'),null);const n=snaps.reduce((a,s)=>a+s.stars,0);$('score').textContent=`★ ${n} with ${snaps.length} snap${snaps.length>1?'s':''}`}
 $('quit').addEventListener('click',()=>{stop();$('cam').hidden=true;$('home').hidden=false});
 $('again').addEventListener('click',()=>{$('done').hidden=true;$('home').hidden=false});
-$('picks').innerHTML=Object.keys(GLYPHS).map(k=>`<button data-k="${k}">${k}</button>`).join('');
-$('picks').addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k)start(k)});
+$('picks').innerHTML=Object.keys(GLYPHS).map(k=>`<button data-k="${k}" disabled>${k}</button>`).join('');
+$('picks').addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k&&cvReady)start(k)});
 
+window.onCvLoaded=async()=>{
+  try{if(cv instanceof Promise)window.cv=await cv;else if(!cv.Mat)await new Promise(r=>cv.onRuntimeInitialized=r)}catch(e){$('status').textContent='The shape finder failed to load. Reload to try again.';return}
+  cvReady=true;$('status').textContent='Ready!';document.querySelectorAll('#picks button').forEach(b=>b.disabled=false);
+};
 // Test hook: run the matcher on any picture, without a camera.
-window.__t={setGlyph(k,w,h){parts=GLYPHS[k]();filled=parts.map(()=>null);prepParts();AH=Math.round(AW*h/w);buildVariants()},
-  run(img){const c={sx:0,sy:0,sw:img.width,sh:img.height,W:img.width,H:img.height};const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,AW,AH);const m=match(edges(x.getImageData(0,0,AW,AH).data,AW,AH));return m?{part:parts[m.pi].name,sc:+m.sc.toFixed(2),on:+m.on.toFixed(2),off:+m.off.toFixed(2),stars:starsOf(m.sc),glow:m.sc>=GLOW,x:m.x,y:m.y,f:m.v.s}:null},
-  get filled(){return filled}};
+window.__t={setGlyph(k,w,h){AH=Math.round(AW*h/w);setGlyph(k)},
+  run(img){const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,AW,AH);
+    const t=performance.now(),m=search(maps(x.getImageData(0,0,AW,AH)),true),ms=Math.round(performance.now()-t);
+    return m?{glow:m.score>=GLOW,sc:+m.score.toFixed(2),pct:Math.round(m.frac*100),q:+m.q.toFixed(2),ch:+m.chance.toFixed(2),md:+m.md.toFixed(2),stars:starsOf(m),whole:m.frac>=WHOLE,ms}:{glow:false,ms}},
+  snap(img){const c={sx:0,sy:0,sw:img.width,sh:img.height};const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,AW,AH);
+    snaps=snaps||[];const m=search(maps(x.getImageData(0,0,AW,AH)));if(!m)return 'no match';const r=snapFrom(img,m,c);$('home').hidden=true;$('done').hidden=false;drawGlyph($('big'),null);return r},
+  get ready(){return cvReady}};
 }
 </script>
+<script async src="https://docs.opencv.org/4.10.0/opencv.js" onload="onCvLoaded()" onerror="document.getElementById('status').textContent='The shape finder failed to load. Check your connection and reload.'"></script>
 </body>
 </html>
