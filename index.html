@@ -3,54 +3,73 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
-<title>Shape camera test</title>
+<title>Find the B</title>
 <style>
 :root{--v:#7c3aed;--glow:#ffe14d}
 *{box-sizing:border-box;min-width:0}
-body{margin:0;background:#16121c;color:#f3eefc;font:17px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;height:100svh}
+body{margin:0;background:#1d1630;color:#f3eefc;font:18px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden;height:100svh;-webkit-user-select:none;user-select:none}
 [hidden]{display:none!important}
-#home,#done{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;height:100svh;padding:24px;text-align:center}
-h1{margin:0;font-size:36px;line-height:1.05}
-p{margin:0;max-width:32ch}
-#picks{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
-#picks button{width:76px;height:76px;font-size:40px;border-radius:18px}
-button{font:inherit;font-weight:700;min-height:44px;padding:0 18px;border-radius:22px;border:2px solid var(--v);background:var(--v);color:#fff;cursor:pointer}
+.screen{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;height:100svh;padding:24px;text-align:center}
+h1{margin:0;font-size:38px;line-height:1.05}
+p{margin:0;max-width:30ch}
+button{font:inherit;font-weight:800;min-height:48px;padding:0 26px;border-radius:26px;border:0;background:var(--v);color:#fff;cursor:pointer}
 button:disabled{opacity:.4}
+#go{font-size:24px;min-height:64px;padding:0 40px;background:#f59e0b}
 #status{color:#cbb8f5;font-size:15px}
+.owl{width:160px;height:160px;animation:bob 2.4s ease-in-out infinite}
+.owl.yay{animation:hop .45s ease-out 2}
+@keyframes bob{50%{transform:translateY(-6px)}}
+@keyframes hop{40%{transform:translateY(-22px) scale(1.08)}}
 #cam{position:fixed;inset:0;background:#000}
 #view{position:absolute;inset:0;width:100%;height:100%}
 #mini{position:absolute;top:calc(10px + env(safe-area-inset-top));left:10px;width:110px;height:110px;background:rgba(255,255,255,.92);border-radius:16px}
-#hint{position:absolute;top:calc(14px + env(safe-area-inset-top));left:132px;right:58px;font-weight:700;text-shadow:0 1px 4px #000;font-size:17px}
-#quit{position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;width:44px;padding:0;background:rgba(0,0,0,.5);border-color:#fff}
-#snap{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:84px;height:84px;border-radius:50%;border:6px solid #fff;background:var(--glow);padding:0}
+#hint{position:absolute;top:calc(14px + env(safe-area-inset-top));left:132px;right:58px;font-weight:800;text-shadow:0 1px 4px #000;font-size:18px}
+#quit{position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;width:44px;min-height:44px;padding:0;background:rgba(0,0,0,.5)}
+#camowl{position:absolute;left:8px;bottom:calc(14px + env(safe-area-inset-bottom));width:96px;height:96px}
+#snap{position:absolute;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);width:88px;height:88px;border-radius:50%;border:6px solid #fff;background:var(--glow);padding:0}
 #snap:disabled{opacity:.35;background:#fff}
 #snap:not(:disabled){animation:pulse 1s infinite}
-@keyframes pulse{50%{transform:translateX(-50%) scale(1.08)}}
-@media (prefers-reduced-motion:reduce){#snap:not(:disabled){animation:none}}
-#toast{position:absolute;left:0;right:0;top:40%;text-align:center;font-size:34px;font-weight:800;color:var(--glow);text-shadow:0 2px 10px #000;pointer-events:none;opacity:0;transition:opacity .3s}
-#big{width:min(80vw,360px);height:min(80vw,360px);background:#fff;border-radius:24px}
-#score{font-size:26px;color:#fbbf24}
+@keyframes pulse{50%{transform:translateX(-50%) scale(1.1)}}
+#toast{position:absolute;left:0;right:0;top:40%;text-align:center;font-size:36px;font-weight:900;color:var(--glow);text-shadow:0 2px 10px #000;pointer-events:none;opacity:0;transition:opacity .3s}
+#tr,#bear{width:min(86vw,380px);height:min(86vw,380px);background:#fff;border-radius:28px;touch-action:none}
+#bear{background:radial-gradient(circle at 50% 40%,#fff7e6,#fde2b8)}
+@media (prefers-reduced-motion:reduce){.owl,#snap:not(:disabled){animation:none!important}}
 </style>
 </head>
 <body>
-<section id="home">
-  <h1>Shape hunt</h1>
-  <p>Pick something to build. Point your camera around: when something fits, it glows. Snap it! Find the whole shape at once for a big bonus.</p>
-  <div id="picks"></div>
-  <p id="status">Loading the shape finder (about 10 MB, first time only)…</p>
+<svg width="0" height="0" style="position:absolute"><defs><symbol id="owlsym" viewBox="0 0 100 100">
+  <polygon points="16,30 26,6 40,26" fill="#7c3aed"/><polygon points="60,26 74,6 84,30" fill="#7c3aed"/>
+  <ellipse cx="50" cy="58" rx="36" ry="38" fill="#8b5cf6"/><ellipse cx="50" cy="72" rx="22" ry="22" fill="#c4b5fd"/>
+  <circle cx="36" cy="44" r="13" fill="#fff"/><circle cx="64" cy="44" r="13" fill="#fff"/>
+  <circle cx="38" cy="46" r="6" fill="#1f1630"/><circle cx="62" cy="46" r="6" fill="#1f1630"/>
+  <polygon points="45,55 55,55 50,64" fill="#fbbf24"/>
+</symbol></defs></svg>
+<section id="home" class="screen">
+  <svg class="owl"><use href="#owlsym"/></svg>
+  <h1>Help Owl find B!</h1>
+  <p>The letter B is hiding in your house. Find it with the camera and it turns into a new friend.</p>
+  <button id="go" disabled>Let's go!</button>
+  <p id="status">Getting ready (about 10 MB, first time only)…</p>
 </section>
 <section id="cam" hidden>
   <canvas id="view"></canvas>
   <canvas id="mini"></canvas>
   <div id="hint"></div>
   <div id="toast"></div>
+  <svg id="camowl" class="owl"><use href="#owlsym"/></svg>
   <button id="quit" aria-label="Stop">✕</button>
   <button id="snap" aria-label="Snap" disabled></button>
 </section>
-<section id="done" hidden>
-  <canvas id="big"></canvas>
-  <p id="score"></p>
-  <button id="again">Build another</button>
+<section id="trace" class="screen" hidden>
+  <h1>Sew it up!</h1>
+  <p>Trace the B with your finger.</p>
+  <canvas id="tr"></canvas>
+</section>
+<section id="reveal" class="screen" hidden>
+  <h1 id="rtitle">&nbsp;</h1>
+  <canvas id="bear"></canvas>
+  <p id="rsub">Tap Bear!</p>
+  <button id="again">Play again</button>
 </section>
 <video id="vid" playsinline muted autoplay hidden></video>
 <script>
@@ -73,9 +92,10 @@ const GLYPHS={
   C:()=>[dense(ell(52,50,36,44,40,320),false)],
   D:()=>[dense([[24,94],[24,6],...ell(24,50,52,44,-90,90).slice(1,-1)],true)],
   O:()=>[dense(ell(50,50,34,44),true)],
-  8:()=>[dense(ell(50,28,19,21),true),dense(ell(50,71,25,23),true)]
+  8:()=>[dense(ell(50,28,19,21),true),dense(ell(50,71,25,23),true)],
+  B:()=>[dense([[24,94],[24,6],...ell(24,27,40,21,-90,90).slice(1),...ell(24,71,48,23,-90,90).slice(1,-1)],true)]
 };
-const CURVE_W=2.5,TOL=1.5,MINRUN=8,GAP=2,GLOW=.35,WHOLE=.85,NB=12;
+const CURVE_W=2.5,TOL=1.5,MINRUN=8,GAP=2,GLOW=.35,GLOW_CURVE=.2,WHOLE=.85,NB=12;
 let glyph='',paths=[],NP=0,PX,PY,PT,PW,PC,PS,PATH,FILLED,WTOT=0,VARS=[],AW=128,AH=256;
 let snaps=[],best=null,bestAt=0,stream=null,running=false,cropR=null,lastRun=0,busy=false;
 
@@ -136,12 +156,12 @@ function cover1(M,v,cx,cy,hit){
 // Chance check: copy the matched stretch 6px to each side. If the copies ALSO land on matching outlines
 // on both sides, the spot is just busy texture, and the match is discounted.
 function detail(M,b,hit){
-  const v=b.v,inb=(x,y)=>x>=0&&y>=0&&x<AW&&y<AH;let cnt=0,dsum=0,sa=0,sb=0;
-  for(const s of b.segs)for(let j=0;j<s.len;j++){const k=s.P.a+((s.start+j)%s.P.n);if(hit[k]>TOL)continue;cnt++;dsum+=hit[k];
+  const v=b.v,inb=(x,y)=>x>=0&&y>=0&&x<AW&&y<AH;let cnt=0,dsum=0,sa=0,sb=0,wc=0,cw=0;
+  for(const s of b.segs)for(let j=0;j<s.len;j++){const k=s.P.a+((s.start+j)%s.P.n);if(hit[k]>TOL)continue;cnt++;dsum+=hit[k];wc+=PW[k];if(PW[k]>1)cw+=PW[k];
     const C=M.C[v.bin[k]],xa=Math.round(b.cx+v.fx[k]+v.nx[k]*6),ya=Math.round(b.cy+v.fy[k]+v.ny[k]*6),xb=Math.round(b.cx+v.fx[k]-v.nx[k]*6),yb=Math.round(b.cy+v.fy[k]-v.ny[k]*6);
     if(inb(xa,ya)&&C[ya*AW+xa]<=TOL)sa++;if(inb(xb,yb)&&C[yb*AW+xb]<=TOL)sb++}
   const chance=Math.min(sa,sb)/Math.max(1,cnt),q=Math.max(0,1-chance*2.5);
-  return {...b,md:dsum/Math.max(1,cnt),chance,q,score:b.frac*q};
+  return {...b,md:dsum/Math.max(1,cnt),chance,q,score:b.frac*q,curv:cw/Math.max(1,wc)};
 }
 function search(M,all){
   const hit=new Float32Array(NP),cands=[];
@@ -162,7 +182,8 @@ function search(M,all){
     cover1(M,cur.v,cur.cx,cur.cy,hit);const d=detail(M,cur,hit);
     if(!top||d.score>top.score)top=d;
   }
-  return top&&(all||top.score>=GLOW)?top:null;
+  // A mostly-curvy piece may glow at a smaller share; plain straight lines need a bigger share.
+  return top&&(all||top.score>=GLOW||(top.score>=GLOW_CURVE&&top.curv>=.5))?top:null;
 }
 const starsOf=m=>m.md<=.55?3:m.md<=.9?2:1;
 
@@ -172,19 +193,42 @@ function analyze(src,c){
   x.drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,AW,AH);return search(maps(x.getImageData(0,0,AW,AH)));
 }
 
+
+// ================= The game around the matcher =================
+const LETTER='B',DONE_AT=.6;
 function segPath(ctx,s,map){ctx.beginPath();for(let j=0;j<s.len;j++){const k=s.P.a+((s.start+j)%s.P.n),[X,Y]=map(k);j?ctx.lineTo(X,Y):ctx.moveTo(X,Y)}}
-function drawGlyph(cv,live){
-  const S=cv.clientWidth,dpr=devicePixelRatio||1;cv.width=S*dpr;cv.height=S*dpr;
+const wholePath=P=>({P,start:0,len:P.closed?P.n+1:P.n});
+// The letter with the photo patches stitched in (gold stitches for a perfect fit).
+function drawGlyph(cv,live,thread){
+  const S=cv.clientWidth||300,dpr=devicePixelRatio||1;if(cv.width!==Math.round(S*dpr)){cv.width=Math.round(S*dpr);cv.height=Math.round(S*dpr)}
   const ctx=cv.getContext('2d'),G=S*dpr/100*.86,O=S*dpr*.07,g=k=>[PX[k]*G+O,PY[k]*G+O];
-  ctx.lineCap='round';ctx.lineJoin='round';
-  PATH.forEach(P=>{const s={P,start:0,len:P.closed?P.n+1:P.n};segPath(ctx,s,g);ctx.lineWidth=14*G;ctx.strokeStyle='rgba(124,58,237,.15)';ctx.stroke();ctx.setLineDash([3*G,3*G]);ctx.lineWidth=1.5*G;ctx.strokeStyle='#7c3aed';ctx.stroke();ctx.setLineDash([])});
+  ctx.clearRect(0,0,cv.width,cv.height);ctx.lineCap='round';ctx.lineJoin='round';
+  PATH.forEach(P=>{segPath(ctx,wholePath(P),g);ctx.lineWidth=14*G;ctx.strokeStyle='rgba(124,58,237,.15)';ctx.stroke();ctx.setLineDash([3*G,3*G]);ctx.lineWidth=1.5*G;ctx.strokeStyle='#7c3aed';ctx.stroke();ctx.setLineDash([])});
   for(const sn of snaps){const t=document.createElement('canvas');t.width=cv.width;t.height=cv.height;const tx=t.getContext('2d');
     tx.setTransform(G,0,0,G,O,O);tx.translate(50,50);tx.scale(1/(sn.s*sn.ax),1/sn.s);tx.rotate(-sn.r);tx.translate(-sn.cx,-sn.cy);tx.drawImage(sn.shot,0,0,sn.shot.width/sn.F,sn.shot.height/sn.F);
     tx.setTransform(1,0,0,1,0,0);tx.globalCompositeOperation='destination-in';tx.lineCap='round';tx.lineJoin='round';
-    for(const s of sn.segs){segPath(tx,s,g);tx.lineWidth=14*G;tx.strokeStyle='#000';tx.stroke()}ctx.drawImage(t,0,0)}
+    for(const s of sn.segs){segPath(tx,s,g);tx.lineWidth=14*G;tx.strokeStyle='#000';tx.stroke()}ctx.drawImage(t,0,0);
+    ctx.setLineDash([2*G,2.2*G]);ctx.lineWidth=1.1*G;ctx.strokeStyle=sn.stars>=3?'#fbbf24':'#fff';
+    for(const s of sn.segs){segPath(ctx,s,g);ctx.stroke()}ctx.setLineDash([])}
   if(live)for(const s of live.segs){segPath(ctx,s,g);ctx.lineWidth=14*G;ctx.strokeStyle='rgba(255,200,0,.85)';ctx.stroke()}
+  if(thread){ctx.lineWidth=4*G;ctx.strokeStyle='#f59e0b';for(const P of PATH){ctx.beginPath();let on=false;
+    for(let j=0;j<(P.closed?P.n+1:P.n);j++){const k=P.a+j%P.n;if(thread[k]){const [X,Y]=g(k);on?ctx.lineTo(X,Y):ctx.moveTo(X,Y);on=true}else on=false}ctx.stroke()}}
+  return {G,O,dpr};
 }
 
+// ---- Voice and sounds (phone's built-in voice for now)
+let lastSpeak=0;
+function say(t){lastSpeak=performance.now();try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=.95;u.pitch=1.35;speechSynthesis.speak(u)}catch(e){}}
+let AC=null;
+function tone(f,d,when=0,type='triangle',vol=.18){if(!AC)return;const t=AC.currentTime+when,o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.value=f;g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(AC.destination);o.start(t);o.stop(t+d)}
+const stitchSound=()=>{for(let i=0;i<5;i++)tone(900+i*60,.05,i*.07,'square',.06)};
+const cheer=()=>[523,659,784,1047].forEach((f,i)=>tone(f,.25,i*.11));
+function owlHop(){for(const o of document.querySelectorAll('.owl')){o.classList.remove('yay');o.getBoundingClientRect();o.classList.add('yay')}}
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+
+// ---- The hunt
+let wasLive=false,lastProgress=0,hintN=0;
+const HINTS=['Try a plate or a bowl!','Look at a door, or a chair!','What about a cup, from the top?','Round things are great for B’s tummies!'];
 function frame(){
   if(!running)return;
   const v=$('vid'),cv=$('view');
@@ -197,58 +241,127 @@ function frame(){
     if(live){const k=c.W/AW,t=(Math.sin(now/150)+1)/2,mp=i=>[(best.cx+best.v.fx[i])*k,(best.cy+best.v.fy[i])*k];
       ctx.lineCap='round';ctx.lineJoin='round';ctx.shadowColor='#ffe14d';ctx.shadowBlur=18+10*t;ctx.lineWidth=9;ctx.strokeStyle=`rgba(255,225,77,${.6+.4*t})`;
       for(const s of best.segs){segPath(ctx,s,mp);ctx.stroke()}ctx.shadowBlur=0}
+    if(live&&!wasLive){owlHop();try{navigator.vibrate&&navigator.vibrate(40)}catch(e){}
+      if(now-lastSpeak>4500)say(best.frac>=WHOLE?'Wow! The whole B! Snap it!':pick(['Ooh! That fits! Snap it!','Look, it’s glowing! Snap!','I see a piece of B!']))}
+    wasLive=!!live;
+    if(now-lastProgress>25000&&now-lastSpeak>8000){lastProgress=now;say(HINTS[hintN++%HINTS.length])}
     $('snap').disabled=!live;
     const tag=live?best.cx+','+best.cy+','+best.score.toFixed(2):'';if(tag!==$('mini').dataset.t){$('mini').dataset.t=tag;drawGlyph($('mini'),live?best:null)}
-    $('hint').textContent=live?(best.frac>=WHOLE?`WOW, that's the whole ${glyph}! Snap it!`:`That fits ${Math.round(best.frac*100)}% of the ${glyph}! Snap it!`):'Look around for shapes like the dotted outline…';
+    $('hint').textContent=live?(best.frac>=WHOLE?'The WHOLE B! Snap it!':'That fits! Snap it!'):'Look for shapes like the B…';
   }
   requestAnimationFrame(frame);
 }
-
 function toast(t){$('toast').textContent=t;$('toast').style.opacity=1;setTimeout(()=>$('toast').style.opacity=0,1400)}
 function snapFrom(src,m,c){
   const sc=Math.min(1,1600/c.sw),shot=document.createElement('canvas');shot.width=Math.round(c.sw*sc);shot.height=Math.round(c.sh*sc);
   shot.getContext('2d').drawImage(src,c.sx,c.sy,c.sw,c.sh,0,0,shot.width,shot.height);
-  const whole=m.frac>=WHOLE,stars=starsOf(m)+(whole?5:0);
-  snaps.push({shot,F:shot.width/AW,cx:m.cx,cy:m.cy,s:m.v.s,ax:m.v.ax,r:m.v.r,segs:m.segs,stars});
+  const whole=m.frac>=WHOLE,stars=starsOf(m)+(whole?5:0),F=shot.width/AW;
+  // A square fabric patch cut from around the matched object, for the plushy.
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  for(const s of m.segs)for(let j=0;j<s.len;j++){const k=s.P.a+((s.start+j)%s.P.n),X=m.cx+m.v.fx[k],Y=m.cy+m.v.fy[k];x0=Math.min(x0,X);y0=Math.min(y0,Y);x1=Math.max(x1,X);y1=Math.max(y1,Y)}
+  let side=Math.min(Math.max(x1-x0,y1-y0)*F*1.2,shot.width,shot.height);side=Math.max(side,Math.min(shot.width,shot.height)*.25);
+  const sx=Math.max(0,Math.min(shot.width-side,(x0+x1)/2*F-side/2)),sy=Math.max(0,Math.min(shot.height-side,(y0+y1)/2*F-side/2));
+  const patch=document.createElement('canvas');patch.width=patch.height=200;patch.getContext('2d').drawImage(shot,sx,sy,side,side,0,0,200,200);
+  snaps.push({shot,F,cx:m.cx,cy:m.cy,s:m.v.s,ax:m.v.ax,r:m.v.r,segs:m.segs,stars,patch});
   for(const s of m.segs)for(let j=0;j<s.len;j++)FILLED[s.P.a+((s.start+j)%s.P.n)]=1;
   if(whole)for(let k=0;k<NP;k++)FILLED[k]=1;
   return {whole,stars};
 }
 function filledShare(){let f=0;for(let k=0;k<NP;k++)f+=FILLED[k];return f/NP}
-$('snap').addEventListener('click',()=>{
-  if(!best)return;const r=snapFrom($('vid'),best,cropR);best=null;$('mini').dataset.t='x';
-  toast(r.whole?'WHOLE SHAPE! +5 ★':'★'.repeat(r.stars));
-  if(filledShare()>=.9)setTimeout(finish,900);
-});
+function afterSnap(r){
+  lastProgress=performance.now();stitchSound();owlHop();$('mini').dataset.t='x';
+  const done=filledShare()>=DONE_AT;
+  toast(r.whole?'WHOLE B! +5 ★':'★'.repeat(Math.min(3,r.stars)));
+  say(r.whole?'The whole B in one go! Amazing!':done?'We did it! B is all stitched!':r.stars>=3?'Perfect fit! Gold stitches! Find another piece!':pick(['Stitched! Find another piece!','Yay! Keep looking!','Nice one! What else fits?']));
+  if(done)setTimeout(startTrace,1500);
+}
+$('snap').addEventListener('click',()=>{if(!best)return;const r=snapFrom($('vid'),best,cropR);best=null;afterSnap(r)});
 
-async function start(k){
-  setGlyph(k);snaps=[];best=null;
+// ---- Trace to sew it up
+let thread=null,traceOn=false;
+function show(id){for(const s of ['home','cam','trace','reveal'])$(s).hidden=s!==id}
+function startTrace(){
+  stop();for(let k=0;k<NP;k++)FILLED[k]=1;thread=new Uint8Array(NP);traceOn=true;show('trace');
+  drawGlyph($('tr'),null,thread);say('Now trace the B with your finger, to sew it up!');
+}
+function traceAt(e){
+  if(!traceOn)return;const cv=$('tr'),r=cv.getBoundingClientRect(),dpr=devicePixelRatio||1,S=cv.clientWidth,G=S*dpr/100*.86,O=S*dpr*.07;
+  const u=((e.clientX-r.left)*dpr-O)/G,v=((e.clientY-r.top)*dpr-O)/G;let got=0;
+  for(let k=0;k<NP;k++)if(!thread[k]&&Math.hypot(PX[k]-u,PY[k]-v)<9){thread[k]=1;got++}
+  if(got){if(Math.random()<.3)tone(700+Math.random()*400,.05,0,'square',.05);drawGlyph(cv,null,thread);
+    let n=0;for(let k=0;k<NP;k++)n+=thread[k];if(n/NP>=.85){traceOn=false;thread.fill(1);drawGlyph(cv,null,thread);cheer();setTimeout(reveal,700)}}
+}
+$('tr').addEventListener('pointerdown',e=>{$('tr').setPointerCapture(e.pointerId);traceAt(e)});
+$('tr').addEventListener('pointermove',e=>{if(e.buttons||e.pointerType==='touch')traceAt(e)});
+
+// ---- The reveal: B turns into a bear stitched from the photos
+const BEAR=[ // [shape, x, y, rx, ry, which patch]
+  ['e',35,88,11,9,4],['e',65,88,11,9,4],['e',25,64,8,13,3],['e',75,64,8,13,3],['e',50,70,24,22,1],
+  ['c',29,16,9,9,2],['c',71,16,9,9,2],['c',50,35,23,23,0]];
+function drawBear(ctx,S,glyphImg,t){
+  ctx.clearRect(0,0,S,S);
+  if(t<1){ctx.save();ctx.globalAlpha=1-t;ctx.translate(S/2,S/2);ctx.rotate(t*1.5);ctx.scale(1-t*.8,1-t*.8);ctx.drawImage(glyphImg,-S/2,-S/2,S,S);ctx.restore();return}
+  const p=Math.min(1,(t-1)/.6),pop=p<1?1.15*Math.sin(p*Math.PI/2)+(p>.8?-.15*(p-.8)/.2:0):1+.03*Math.sin(t*6);
+  const u=S/100,pat=snaps.map(s=>s.patch);
+  ctx.save();ctx.translate(S/2,S*.55);ctx.rotate(.05*Math.sin(t*3));ctx.scale(pop,pop);ctx.translate(-S/2,-S*.55);
+  for(const [sh,x,y,rx,ry,pi] of BEAR){
+    ctx.beginPath();ctx.ellipse(x*u,y*u,rx*u,ry*u,0,0,7);ctx.save();ctx.clip();
+    if(pat.length){const im=pat[pi%pat.length],d=Math.max(rx,ry)*2*u;ctx.drawImage(im,x*u-d/2,y*u-d/2,d,d)}else{ctx.fillStyle='#a16207';ctx.fill()}
+    ctx.fillStyle='rgba(255,255,255,.08)';ctx.fill();ctx.restore();
+    ctx.beginPath();ctx.ellipse(x*u,y*u,(rx-1.6)*u,(ry-1.6)*u,0,0,7);ctx.setLineDash([1.6*u,1.6*u]);ctx.lineWidth=.7*u;ctx.strokeStyle='#fff';ctx.stroke();ctx.setLineDash([]);
+    ctx.beginPath();ctx.ellipse(x*u,y*u,rx*u,ry*u,0,0,7);ctx.lineWidth=.8*u;ctx.strokeStyle='#5b3a1a';ctx.stroke()}
+  const fill=(f,fn)=>{ctx.beginPath();fn();ctx.fillStyle=f;ctx.fill()};
+  fill('#f5e1c0',()=>ctx.ellipse(50*u,44*u,10*u,7.5*u,0,0,7));
+  fill('#2a1a10',()=>ctx.ellipse(50*u,40.5*u,3.4*u,2.4*u,0,0,7));
+  const blink=(t*1000%3200)<120?.3:2.8;
+  for(const ex of [41,59]){fill('#fff',()=>ctx.arc(ex*u,30*u,4.2*u,0,7));fill('#2a1a10',()=>ctx.ellipse(ex*u,30.5*u,2.6*u,blink*u,0,0,7))}
+  ctx.beginPath();ctx.arc(50*u,44*u,3.5*u,.2,Math.PI-.2);ctx.lineWidth=.8*u;ctx.strokeStyle='#2a1a10';ctx.stroke();
+  ctx.restore();
+}
+let revealT0=0,revealOn=false,wiggleAt=-9;
+function reveal(){
+  show('reveal');$('rtitle').innerHTML='&nbsp;';$('rsub').style.visibility='hidden';
+  const cv=$('bear'),dpr=devicePixelRatio||1,S=Math.round(cv.clientWidth*dpr);cv.width=cv.height=S;
+  const g=document.createElement('canvas');g.width=g.height=S;g.getContext('2d').drawImage($('tr'),0,0,S,S);
+  revealT0=performance.now();revealOn=true;let spoke=false;
+  const step=()=>{if(!revealOn)return;let t=(performance.now()-revealT0)/1000;
+    if(t>1&&!spoke){spoke=true;cheer();$('rtitle').textContent='B is for Bear!';$('rsub').style.visibility='visible';say('B says buh! I’m Bear! I’m made from your house!')}
+    const w=t-wiggleAt;const ctx=cv.getContext('2d');ctx.save();if(w<.6){ctx.translate(S/2,S/2);ctx.rotate(.15*Math.sin(w*25)*(1-w/.6));ctx.translate(-S/2,-S/2)}
+    drawBear(ctx,S,g,t);ctx.restore();requestAnimationFrame(step)};
+  requestAnimationFrame(step);
+}
+$('bear').addEventListener('pointerdown',()=>{const t=(performance.now()-revealT0)/1000;if(t<1.6)return;wiggleAt=t;tone(220,.15);say(pick(['Buh! Buh!','Hee hee, buh!','Bear hug!']))});
+
+// ---- Start / stop
+async function start(){
+  try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}
+  say('Let’s find B! B has a straight back, and two round tummies.');
+  setGlyph(LETTER);snaps=[];best=null;wasLive=false;lastProgress=performance.now();
   try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}},audio:false})}
   catch(e){$('status').textContent='The camera could not start: '+(e.message||e.name)+'. Allow camera access and try again.';return}
   const v=$('vid');v.srcObject=stream;await v.play().catch(()=>{});
-  $('home').hidden=true;$('done').hidden=true;$('cam').hidden=false;running=true;$('mini').dataset.t='x';requestAnimationFrame(frame);
+  show('cam');running=true;$('mini').dataset.t='x';requestAnimationFrame(frame);
 }
 function stop(){running=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
-function finish(){stop();$('cam').hidden=true;$('done').hidden=false;drawGlyph($('big'),null);const n=snaps.reduce((a,s)=>a+s.stars,0);$('score').textContent=`★ ${n} with ${snaps.length} snap${snaps.length>1?'s':''}`}
-$('quit').addEventListener('click',()=>{stop();$('cam').hidden=true;$('home').hidden=false});
-$('again').addEventListener('click',()=>{$('done').hidden=true;$('home').hidden=false});
-$('picks').innerHTML=Object.keys(GLYPHS).map(k=>`<button data-k="${k}" disabled>${k}</button>`).join('');
-$('picks').addEventListener('click',e=>{const k=e.target.dataset&&e.target.dataset.k;if(k&&cvReady)start(k)});
+$('quit').addEventListener('click',()=>{stop();show('home')});
+$('again').addEventListener('click',()=>{revealOn=false;show('home')});
+$('go').addEventListener('click',()=>{if(cvReady)start()});
 
 window.onCvLoaded=async()=>{
-  try{if(cv instanceof Promise)window.cv=await cv;else if(!cv.Mat)await new Promise(r=>cv.onRuntimeInitialized=r)}catch(e){$('status').textContent='The shape finder failed to load. Reload to try again.';return}
-  cvReady=true;$('status').textContent='Ready!';document.querySelectorAll('#picks button').forEach(b=>b.disabled=false);
+  try{if(cv instanceof Promise)window.cv=await cv;else if(!cv.Mat)await new Promise(r=>cv.onRuntimeInitialized=r)}catch(e){$('status').textContent='Something failed to load. Reload to try again.';return}
+  cvReady=true;$('status').textContent='';$('go').disabled=false;
 };
-// Test hook: run the matcher on any picture, without a camera.
-window.__t={setGlyph(k,w,h){AH=Math.round(AW*h/w);setGlyph(k)},
+// Test hook: run the matcher and the whole flow on any picture, without a camera.
+window.__t={setGlyph(k,w,h){AH=Math.round(AW*h/w);setGlyph(k);snaps=[]},
   run(img){const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,AW,AH);
     const t=performance.now(),m=search(maps(x.getImageData(0,0,AW,AH)),true),ms=Math.round(performance.now()-t);
-    return m?{glow:m.score>=GLOW,sc:+m.score.toFixed(2),pct:Math.round(m.frac*100),q:+m.q.toFixed(2),ch:+m.chance.toFixed(2),md:+m.md.toFixed(2),stars:starsOf(m),whole:m.frac>=WHOLE,ms}:{glow:false,ms}},
+    return m?{glow:m.score>=GLOW||(m.score>=GLOW_CURVE&&m.curv>=.5),curv:+m.curv.toFixed(2),sc:+m.score.toFixed(2),pct:Math.round(m.frac*100),q:+m.q.toFixed(2),ch:+m.chance.toFixed(2),md:+m.md.toFixed(2),stars:starsOf(m),whole:m.frac>=WHOLE,ms}:{glow:false,ms}},
   snap(img){const c={sx:0,sy:0,sw:img.width,sh:img.height};const a=document.createElement('canvas');a.width=AW;a.height=AH;const x=a.getContext('2d',{willReadFrequently:true});x.drawImage(img,0,0,AW,AH);
-    snaps=snaps||[];const m=search(maps(x.getImageData(0,0,AW,AH)));if(!m)return 'no match';const r=snapFrom(img,m,c);$('home').hidden=true;$('done').hidden=false;drawGlyph($('big'),null);return r},
+    const m=search(maps(x.getImageData(0,0,AW,AH)));if(!m)return 'no match';const r=snapFrom(img,m,c);afterSnap(r);return {...r,filled:Math.round(filledShare()*100)}},
+  trace:startTrace,reveal,
   get ready(){return cvReady}};
 }
 </script>
-<script async src="https://docs.opencv.org/4.10.0/opencv.js" onload="onCvLoaded()" onerror="document.getElementById('status').textContent='The shape finder failed to load. Check your connection and reload.'"></script>
+<script async src="https://docs.opencv.org/4.10.0/opencv.js" onload="onCvLoaded()" onerror="document.getElementById('status').textContent='Something failed to load. Check your connection and reload.'"></script>
 </body>
 </html>
